@@ -49,7 +49,7 @@ def test_health_expiry_revocation_recovery_and_token_change(
     assert server._authorization_healthy()
     assert len(calls) == 1
     status[0] = 401
-    monkeypatch.setattr(server, "_health_checked", 0.0)
+    monkeypatch.setattr(server, "_health_checked", time.monotonic() - server._HEALTH_INTERVAL)
     assert not server._authorization_healthy()
     assert not server._authorization_healthy()
     assert len(calls) == 2
@@ -74,10 +74,13 @@ def test_health_refreshes_expired_token(health_setup: HealthSetup, monkeypatch: 
     assert len(calls) == 1
 
 
-def test_health_retries_transient_failure_on_next_poll(health_setup: HealthSetup) -> None:
+def test_health_retries_transient_failure_on_next_poll(
+    health_setup: HealthSetup, monkeypatch: pytest.MonkeyPatch
+) -> None:
     store, calls, status = health_setup
     store.save({"access_token": "one", "expires_at": time.time() + 100})
     status[0] = 500
+    monkeypatch.setattr(time, "monotonic", lambda: 1.0)
     assert not server._authorization_healthy()
     status[0] = 200
     assert server._authorization_healthy()

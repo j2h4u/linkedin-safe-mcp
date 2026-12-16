@@ -104,11 +104,11 @@ def _authorization_healthy() -> bool:
         except LinkedInAPIError as exc:
             _health_valid = False
             if exc.status not in (403, 429):
-                _health_checked = 0.0
+                _health_token = None
             return False
         except LinkedInError, httpx.HTTPError, OSError, ValueError:
             _health_valid = False
-            _health_checked = 0.0
+            _health_token = None
             return False
 
 
