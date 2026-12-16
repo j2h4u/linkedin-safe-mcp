@@ -9,9 +9,13 @@ Design notes:
 
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
 from collections.abc import Mapping
 from typing import cast
 
+import httpx
 from mcp.server.mcpserver import MCPServer
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -19,7 +23,7 @@ from starlette.responses import JSONResponse
 from .api.client import LinkedInClient
 from .auth.oauth import OAuthFlow, TokenStore
 from .config import Settings, setup_instructions
-from .errors import LinkedInError
+from .errors import LinkedInAPIError, LinkedInError, NotAuthenticatedError
 from .jobs.filters import build_search_params
 from .jobs.guest_client import GuestJobsClient
 from .models import (
@@ -67,10 +71,52 @@ mcp = MCPServer(
 _singletons: dict[str, object] = {}
 
 
+_HEALTH_INTERVAL = 300
+_health_lock = threading.Lock()
+_health_token: str | None = None
+_health_checked = 0.0
+_health_valid = False
+
+
+def _authorization_healthy() -> bool:
+    global _health_token, _health_checked, _health_valid
+    settings = Settings.from_env()
+    if not settings.client_id and not settings.client_secret:
+        return True
+    if not settings.configured:
+        return False
+    with _health_lock:
+        try:
+            api = _api()
+            token = api._token()
+            now = time.monotonic()
+            if token != _health_token or now - _health_checked >= _HEALTH_INTERVAL:
+                _health_token = token
+                _health_checked = now
+                _health_valid = False
+                response = api._request("GET", "/v2/userinfo")
+                profile = cast(object, response.json())
+                _health_valid = isinstance(profile, dict) and bool(profile.get("sub"))
+            return _health_valid
+        except NotAuthenticatedError:
+            _health_valid = False
+            return False
+        except LinkedInAPIError as exc:
+            _health_valid = False
+            if exc.status not in (403, 429):
+                _health_checked = 0.0
+            return False
+        except LinkedInError, httpx.HTTPError, OSError, ValueError:
+            _health_valid = False
+            _health_checked = 0.0
+            return False
+
+
 @mcp.custom_route("/health", methods=["GET"])
 async def health(_request: Request) -> JSONResponse:
-    """Container health endpoint; it deliberately exposes no credentials or user data."""
-    return JSONResponse({"status": "ok"})
+    """Report authorization health without exposing credentials or user data."""
+    healthy = await asyncio.to_thread(_authorization_healthy)
+    return JSONResponse({"status": "ok" if healthy else "unavailable"}, status_code=200 if healthy else 503)
 
 
 def _store() -> TokenStore:
