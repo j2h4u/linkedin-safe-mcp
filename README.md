@@ -48,6 +48,8 @@ docker compose restart
 docker compose down
 ```
 
+With either LinkedIn app credential set, the container checks token expiry on every poll. It validates the token with LinkedIn every five minutes and immediately after a token change. Temporary errors are retried on the next poll. With neither credential set, guest job search stays available without login.
+
 Do not add `-v` to `docker compose down` unless you intentionally want to erase
 the named volume and its saved OAuth tokens and application state. That data is
 not recoverable from the container.
